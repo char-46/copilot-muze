@@ -14,6 +14,13 @@ wording (what changed for the USER and for YOU, the model), short.
 
 RELEASE_NOTES: list[dict] = [
     {
+        "version": "0.1.0-alpha.186",
+        "date": "2026-11-28",
+        "changes": [
+            "回执超时不再被当成拒发（实发 11-27/28，群里反复刷同一条做梦汇总）：LLBot 消息实际已发出但自身回执超时（waitForSelfEcho timeout / pmhq ws send: wait result timeout），却返回 retcode=500；旧逻辑把 retcode= 一律当明确拒发→分段重发（每轮两份）+两次超时就把合并转发能力降级成零散分段+parked 退避重试 5 轮×4 条穿透 10 分钟指纹窗。现在回执超时归类「送达未知」（network）：不分段重发、转发能力不降级、parked 投递直接撤销（宁可少送绝不重发，内容仍在做梦档案）；真正的明确拒发照旧分段重试与降级。",
+        ],
+    },
+    {
         "version": "0.1.0-alpha.185",
         "date": "2026-11-19",
         "changes": [

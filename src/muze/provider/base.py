@@ -37,6 +37,26 @@ from muze.provider.milky.models import (
 
 log = logging.getLogger("muze.provider")
 
+# LLBot reports these when the message WAS put on the wire but its own
+# self-echo / result watcher timed out. A retcode=500 does NOT mean the send
+# was refused in that case -- delivery is UNKNOWN. Live 2026-11-27/28: the
+# group digest was actually delivered (echoes in the store) while every call
+# returned "waitForSelfEcho timeout" / "pmhq ws send: wait result timeout",
+# and the retries kept duplicating it (see 宁可少送绝不重发).
+ACK_TIMEOUT_MARKERS = (
+    "waitForSelfEcho",
+    "wait result timeout",
+    "pmhq ws send",
+)
+
+
+def is_ack_timeout(err: object) -> bool:
+    """True for an ack/echo timeout: classification must treat this as
+    delivery-unknown everywhere (send layer, forward capability, parked
+    retries), never as an explicit refusal."""
+    s = str(getattr(err, "message", err) or "").lower()
+    return any(m.lower() in s for m in ACK_TIMEOUT_MARKERS)
+
 
 class ProtocolError(RuntimeError):
     """A protocol-side API call failed.

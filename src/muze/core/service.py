@@ -27,7 +27,9 @@ from typing import Awaitable, Callable
 
 from muze.chatlog import ChatLog, conv_id, render_segment, size_fmt
 from muze.config import MuzeConfig, is_control_conversation
-from muze.provider.base import NotSupported, ProtocolAdapter, ProtocolError
+from muze.provider.base import (
+    NotSupported, ProtocolAdapter, ProtocolError, is_ack_timeout,
+)
 from muze.provider.milky.models import out_image, out_reply, out_text
 from muze.reply import has_markdown_structure, plain_chunks, split_forward_nodes, strip_markdown
 from muze.store.media import to_file_uri
@@ -522,6 +524,9 @@ class ControlService:
         """
         if not text or not text.strip():
             return True
+        # consumed by the scheduler's parked-retry path: an uncertain send
+        # must never be retried (it may already be on the wire)
+        self._send_uncertain = False
         rc = self.cfg.reply
         plain = strip_markdown(text) if rc.strip_markdown else text
         if not plain.strip():
@@ -584,9 +589,10 @@ class ControlService:
                 # whole text duplicates it -- live 2026-11-07: every parked
                 # retry of the dream digest re-delivered the group copy.
                 log.warning(
-                    "send_text to %s network-failed (not re-sending): %s",
+                    "send_text to %s delivery-uncertain (not re-sending): %s",
                     conv_id(scene, peer_id), e,
                 )
+                self._send_uncertain = True
                 return False
             log.warning("send_text to %s failed: %s", conv_id(scene, peer_id), e)
             # Big single-shot bodies trip this protocol side's pb builder
@@ -603,9 +609,11 @@ class ControlService:
         delivered, so a chunked re-send cannot duplicate it. A network/
         timeout failure carries no such guarantee. The string checks are a
         fallback for plain errors raised by non-contract fakes/tests."""
-        if getattr(e, "refused", False):
+        if getattr(e, "refused", False) and not is_ack_timeout(e):
             return True
         s = str(e)
+        if is_ack_timeout(e):
+            return False  # ack lost: the message may already be delivered
         return "retcode=" in s or "unauthorized" in s or "not implemented" in s
 
     TEXT_CHUNK_CHARS = 600  # single-shot bodies above this size kept failing
@@ -633,6 +641,8 @@ class ControlService:
                     "chunked send %s part %s/%s failed: %s",
                     conv_id(scene, peer_id), i + 1, len(parts), e,
                 )
+                if not self._definitely_rejected(e):
+                    self._send_uncertain = True
                 ok = False
         return ok
 

@@ -554,6 +554,19 @@ class Scheduler:
             except Exception as e:
                 log.warning("parked delivery %s send raised: %s", key, e)
                 ok = False
+            if not ok and getattr(
+                getattr(sender, "__self__", None), "_send_uncertain", False
+            ):
+                # ack/echo timeout: the text may ALREADY be in the group
+                # (live 2026-11-27/28: 5 parked retries x 4 chunks each).
+                # Retrying past the 10-min fingerprint window is exactly
+                # what the never-double rule forbids: assume delivered.
+                await self.repo.del_meta(key)
+                log.warning(
+                    "parked delivery %s: delivery uncertain (ack timeout); "
+                    "assuming landed, dropping -- never re-send", key
+                )
+                continue
             if ok:
                 await self.repo.del_meta(key)
                 log.info("parked delivery %s re-sent", key)

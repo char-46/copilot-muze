@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from muze.config import MilkyEndpoint
-from muze.provider.base import Caps, NotSupported, ProtocolAdapter, ProtocolError
+from muze.provider.base import (
+    Caps, NotSupported, ProtocolAdapter, ProtocolError, is_ack_timeout,
+)
 from muze.provider.milky.client import MilkyClient
 from muze.provider.milky.models import (
     Event,
@@ -375,8 +377,13 @@ class MilkyAdapter(ProtocolAdapter):
             else:
                 res = await self.send_private_message(peer_id, [seg])
         except ProtocolError as e:
-            if not e.refused and "retcode=" not in str(e):
-                raise  # network-unknown: capability intact; send_text decides
+            # An ack/echo timeout says nothing about the capability: the
+            # chain may be sitting in the group already, and the 2-strike
+            # degradation would turn every later long message into loose
+            # chunks for an hour (live 2026-11-27/28). Only an EXPLICIT
+            # refusal counts, never a retcode= string alone.
+            if is_ack_timeout(e) or not e.refused:
+                raise
             self._forward_strikes = getattr(self, "_forward_strikes", 0) + 1
             if self._forward_strikes >= self._FORWARD_FAIL_STRIKES:
                 self.caps.send_forward = False

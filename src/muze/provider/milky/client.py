@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 import aiohttp
 
-from muze.provider.base import ProtocolError
+from muze.provider.base import ProtocolError, is_ack_timeout
 
 log = logging.getLogger("muze.milky")
 
@@ -90,8 +90,15 @@ class MilkyClient:
         if not isinstance(body, dict) or body.get("status") != "ok":
             retcode = body.get("retcode") if isinstance(body, dict) else "?"
             message = body.get("message") if isinstance(body, dict) else str(body)[:200]
+            # retcode=500 is normally an explicit refusal, but the ack/echo
+            # timeout family means the send went out and only the receipt was
+            # lost: delivery UNKNOWN, never "definitely not delivered".
+            # Otherwise every digest chunk is re-sent as another chunk and
+            # the parked retry loop re-delivers the whole text (live
+            # 2026-11-27/28: 5 retries x 4 chunks to the group).
+            kind = "network" if is_ack_timeout(message) else "refused"
             raise ProtocolError(
-                f"{api}: retcode={retcode} message={message}", kind="refused"
+                f"{api}: retcode={retcode} message={message}", kind=kind
             )
         return body.get("data")
 
